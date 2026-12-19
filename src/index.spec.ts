@@ -1,5 +1,22 @@
 import * as scientist from './index';
 
+const falsyValues = [
+  { label: 'undefined', value: undefined },
+  { label: 'null', value: null },
+  { label: '0', value: 0 },
+  { label: "''", value: '' },
+  { label: 'false', value: false }
+];
+
+function catchError(fn: () => unknown): { thrown: boolean; error?: unknown } {
+  try {
+    fn();
+    return { thrown: false };
+  } catch (error) {
+    return { thrown: true, error };
+  }
+}
+
 describe('experiment', () => {
   const publishMock: jest.Mock<void, [scientist.Results<any[], any>]> = jest.fn<
     void,
@@ -656,6 +673,116 @@ describe('experiment', () => {
         );
       });
     });
+
+    describe.each(falsyValues)(
+      'when control throws $label and candidate returns undefined',
+      ({ value }) => {
+        it('should warn about difference due to control error', () => {
+          const experiment = scientist.experiment({
+            name: 'falsyControlError',
+            control: (): undefined => {
+              throw value;
+            },
+            candidate: (): undefined => undefined
+          });
+
+          expect(() => experiment()).toThrow();
+
+          expect(consoleSpy.mock.calls.length).toBe(1);
+          expect(consoleSpy.mock.calls[0][0]).toBe(
+            'Experiment falsyControlError: difference found'
+          );
+        });
+      }
+    );
+
+    describe.each(falsyValues)(
+      'when candidate throws $label and control returns undefined',
+      ({ value }) => {
+        it('should warn about difference due to candidate error', () => {
+          const experiment = scientist.experiment({
+            name: 'falsyCandidateError',
+            control: (): undefined => undefined,
+            candidate: (): undefined => {
+              throw value;
+            }
+          });
+
+          experiment();
+
+          expect(consoleSpy.mock.calls.length).toBe(1);
+          expect(consoleSpy.mock.calls[0][0]).toBe(
+            'Experiment falsyCandidateError: difference found'
+          );
+        });
+      }
+    );
+  });
+
+  describe.each(falsyValues)('when control throws $label', ({ value }) => {
+    const experiment = scientist.experiment({
+      name: 'falsyThrow',
+      control: (): string => {
+        throw value;
+      },
+      candidate: (): string => 'Kane',
+      options: { publish: publishMock }
+    });
+
+    it('should throw the same value', () => {
+      expect(catchError(experiment)).toEqual({ thrown: true, error: value });
+    });
+
+    it('should publish the control error', () => {
+      catchError(experiment);
+
+      expect(publishMock.mock.calls.length).toBe(1);
+      const results = publishMock.mock.calls[0][0];
+      expect(results).toHaveProperty('controlError', value);
+      expect(results.controlFailed).toBe(true);
+      expect(results.candidateFailed).toBe(false);
+    });
+  });
+
+  describe.each(falsyValues)('when candidate throws $label', ({ value }) => {
+    it('should publish the candidate error', () => {
+      const experiment = scientist.experiment({
+        name: 'falsyCandidateThrow',
+        control: (): string => 'Ctrl',
+        candidate: (): string => {
+          throw value;
+        },
+        options: { publish: publishMock }
+      });
+
+      experiment();
+
+      expect(publishMock.mock.calls.length).toBe(1);
+      const results = publishMock.mock.calls[0][0];
+      expect(results).toHaveProperty('candidateError', value);
+      expect(results.candidateFailed).toBe(true);
+      expect(results.controlFailed).toBe(false);
+    });
+  });
+
+  describe('when neither function throws', () => {
+    it('should report no failures and keep error properties', () => {
+      const experiment = scientist.experiment({
+        name: 'noErrors',
+        control: (): string => 'Ctrl',
+        candidate: (): string => 'Candi',
+        options: { publish: publishMock }
+      });
+
+      experiment();
+
+      const results = publishMock.mock.calls[0][0];
+      expect(results.controlFailed).toBe(false);
+      expect(results.candidateFailed).toBe(false);
+      expect(Object.keys(results)).toEqual(
+        expect.arrayContaining(['controlError', 'candidateError'])
+      );
+    });
   });
 });
 
@@ -982,6 +1109,92 @@ describe('experimentAsync', () => {
       });
     });
 
+    describe.each(falsyValues)(
+      'when control rejects with $label',
+      ({ value }) => {
+        const publishMock: jest.Mock<void, [scientist.Results<[], string>]> =
+          jest.fn<void, [scientist.Results<[], string>]>();
+
+        afterEach(() => {
+          publishMock.mockClear();
+        });
+
+        const experiment = scientist.experimentAsync({
+          name: 'async falsy reject',
+          control: (): Promise<string> => Promise.reject(value),
+          candidate: async (): Promise<string> => 'Kane',
+          options: {
+            publish: publishMock,
+            inParallel
+          }
+        });
+
+        it('should reject with the same value', () => {
+          return expect(experiment()).rejects.toBe(value);
+        });
+
+        it('should publish the control error', async () => {
+          await experiment().catch(() => undefined);
+
+          expect(publishMock.mock.calls.length).toBe(1);
+          const results = publishMock.mock.calls[0][0];
+          expect(results).toHaveProperty('controlError', value);
+          expect(results.controlFailed).toBe(true);
+          expect(results.candidateFailed).toBe(false);
+        });
+      }
+    );
+
+    describe.each(falsyValues)(
+      'when candidate rejects with $label',
+      ({ value }) => {
+        it('should publish the candidate error', async () => {
+          const publishMock = jest.fn<void, [scientist.Results<[], string>]>();
+          const experiment = scientist.experimentAsync({
+            name: 'async falsy candidate reject',
+            control: async (): Promise<string> => 'Ctrl',
+            candidate: (): Promise<string> => Promise.reject(value),
+            options: {
+              publish: publishMock,
+              inParallel
+            }
+          });
+
+          await expect(experiment()).resolves.toBe('Ctrl');
+
+          expect(publishMock.mock.calls.length).toBe(1);
+          const results = publishMock.mock.calls[0][0];
+          expect(results).toHaveProperty('candidateError', value);
+          expect(results.candidateFailed).toBe(true);
+          expect(results.controlFailed).toBe(false);
+        });
+      }
+    );
+
+    describe('when neither function rejects', () => {
+      it('should report no failures and keep error properties', async () => {
+        const publishMock = jest.fn<void, [scientist.Results<[], string>]>();
+        const experiment = scientist.experimentAsync({
+          name: 'async no errors',
+          control: async (): Promise<string> => 'Ctrl',
+          candidate: async (): Promise<string> => 'Candi',
+          options: {
+            publish: publishMock,
+            inParallel
+          }
+        });
+
+        await experiment();
+
+        const results = publishMock.mock.calls[0][0];
+        expect(results.controlFailed).toBe(false);
+        expect(results.candidateFailed).toBe(false);
+        expect(Object.keys(results)).toEqual(
+          expect.arrayContaining(['controlError', 'candidateError'])
+        );
+      });
+    });
+
     describe('when enabled option is specified', () => {
       const publishMock: jest.Mock<
         void,
@@ -1127,6 +1340,27 @@ describe('experimentAsync', () => {
             expect(publishMock.mock.calls.length).toBe(0);
           });
         });
+
+        describe.each(falsyValues)(
+          'when control rejects with $label',
+          ({ value }) => {
+            it('should reject with the same value', () => {
+              const experiment = scientist.experimentAsync({
+                name: 'async disabled falsy reject',
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                control: (_: string): Promise<string> => Promise.reject(value),
+                candidate: candidateMock,
+                options: {
+                  publish: publishMock,
+                  enabled,
+                  inParallel
+                }
+              });
+
+              return expect(experiment('C')).rejects.toBe(value);
+            });
+          }
+        );
       });
     });
   });
@@ -1261,6 +1495,46 @@ describe('experimentAsync', () => {
         );
       });
     });
+
+    describe.each(falsyValues)(
+      'when control rejects with $label and candidate resolves undefined',
+      ({ value }) => {
+        it('should warn about difference due to control error', async () => {
+          const experiment = scientist.experimentAsync({
+            name: 'asyncFalsyControlError',
+            control: (): Promise<undefined> => Promise.reject(value),
+            candidate: async (): Promise<undefined> => undefined
+          });
+
+          await experiment().catch(() => undefined);
+
+          expect(consoleSpy.mock.calls.length).toBe(1);
+          expect(consoleSpy.mock.calls[0][0]).toBe(
+            'Experiment asyncFalsyControlError: difference found'
+          );
+        });
+      }
+    );
+
+    describe.each(falsyValues)(
+      'when candidate rejects with $label and control resolves undefined',
+      ({ value }) => {
+        it('should warn about difference due to candidate error', async () => {
+          const experiment = scientist.experimentAsync({
+            name: 'asyncFalsyCandidateError',
+            control: async (): Promise<undefined> => undefined,
+            candidate: (): Promise<undefined> => Promise.reject(value)
+          });
+
+          await experiment();
+
+          expect(consoleSpy.mock.calls.length).toBe(1);
+          expect(consoleSpy.mock.calls[0][0]).toBe(
+            'Experiment asyncFalsyCandidateError: difference found'
+          );
+        });
+      }
+    );
   });
 
   describe('when enabled option returns true', () => {

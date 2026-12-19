@@ -14,6 +14,16 @@ export interface Results<TParams extends any[], TResult> {
   candidateResult?: TResult;
   controlError?: any;
   candidateError?: any;
+  /**
+   * True if the control threw or rejected. Prefer this to checking
+   * `controlError`, since a function can throw a falsy value (even undefined).
+   */
+  controlFailed?: boolean;
+  /**
+   * True if the candidate threw or rejected. Prefer this to checking
+   * `candidateError`, since a function can throw a falsy value (even undefined).
+   */
+  candidateFailed?: boolean;
   controlTimeMs?: number;
   candidateTimeMs?: number;
 }
@@ -47,8 +57,7 @@ function defaultPublish<TParams extends any[], TResult>(
 ): void {
   if (
     results.candidateResult !== results.controlResult ||
-    (results.candidateError && !results.controlError) ||
-    (!results.candidateError && results.controlError)
+    Boolean(results.controlFailed) !== Boolean(results.candidateFailed)
   ) {
     console.warn(`Experiment ${results.experimentName}: difference found`);
   }
@@ -83,8 +92,10 @@ export function experiment<TParams extends any[], TResult>({
   return (...args): TResult => {
     let controlResult: TResult | undefined;
     let candidateResult: TResult | undefined;
-    let controlError: any;
-    let candidateError: any;
+    let controlError: unknown;
+    let candidateError: unknown;
+    let controlFailed = false;
+    let candidateFailed = false;
     let controlTimeMs: number;
     let candidateTimeMs: number;
     const isEnabled: boolean = !options.enabled || options.enabled(...args);
@@ -98,6 +109,8 @@ export function experiment<TParams extends any[], TResult>({
           candidateResult,
           controlError,
           candidateError,
+          controlFailed,
+          candidateFailed,
           controlTimeMs,
           candidateTimeMs
         });
@@ -111,6 +124,7 @@ export function experiment<TParams extends any[], TResult>({
         candidateResult = candidate(...args);
         candidateTimeMs = hrtimeToMs(process.hrtime(candidateStartTime));
       } catch (e) {
+        candidateFailed = true;
         candidateError = e;
       }
     }
@@ -120,6 +134,7 @@ export function experiment<TParams extends any[], TResult>({
       controlResult = control(...args);
       controlTimeMs = hrtimeToMs(process.hrtime(controlStartTime));
     } catch (e) {
+      controlFailed = true;
       controlError = e;
       publishResults();
       throw e;
@@ -172,8 +187,10 @@ export function experimentAsync<TParams extends any[], TResult>({
   return async (...args): Promise<TResult> => {
     let controlResult: TResult | undefined;
     let candidateResult: TResult | undefined;
-    let controlError: any;
-    let candidateError: any;
+    let controlError: unknown;
+    let candidateError: unknown;
+    let controlFailed = false;
+    let candidateFailed = false;
     let controlTimeMs: number | undefined;
     let candidateTimeMs: number | undefined;
     const isEnabled: boolean = !options.enabled || options.enabled(...args);
@@ -187,6 +204,8 @@ export function experimentAsync<TParams extends any[], TResult>({
           candidateResult,
           controlError,
           candidateError,
+          controlFailed,
+          candidateFailed,
           controlTimeMs,
           candidateTimeMs
         });
@@ -199,17 +218,20 @@ export function experimentAsync<TParams extends any[], TResult>({
         await runFunctions(
           () =>
             executeAndTime(candidate, args).catch((e) => {
+              candidateFailed = true;
               candidateError = e;
               return [undefined, undefined];
             }),
           () =>
             executeAndTime(control, args).catch((e) => {
+              controlFailed = true;
               controlError = e;
               return [undefined, undefined];
             })
         );
     } else {
       controlResult = await control(...args).catch((e) => {
+        controlFailed = true;
         controlError = e;
         return undefined;
       });
@@ -217,7 +239,7 @@ export function experimentAsync<TParams extends any[], TResult>({
 
     publishResults();
 
-    if (controlError) {
+    if (controlFailed) {
       throw controlError;
     }
 
