@@ -71,7 +71,13 @@ Experiment trial2: expected "Control C" but got "not quite right C"
 Control C
 ```
 
-You will probably want to check `results.candidateError` and `results.controlError` as well.
+You will probably want to check for errors as well. `results.controlFailed` and `results.candidateFailed` are `true` when the corresponding function threw (or rejected), and `results.controlError` and `results.candidateError` hold what was thrown. Since JavaScript allows throwing any value, including `undefined`, `null`, or `0`, use the `Failed` flags to detect errors rather than checking the truthiness of the error properties:
+
+```TypeScript
+if (results.controlFailed !== results.candidateFailed) {
+  console.log(`Experiment ${results.experimentName}: only one side failed`);
+}
+```
 
 Typically you would replace `console.log` in `publish` with a call to a logging framework, persisting to a database, sending metrics to Grafana, etc.
 

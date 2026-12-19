@@ -1,6 +1,6 @@
 {
   "name": "tzientist",
-  "version": "4.0.2",
+  "version": "4.1.0",
   "description": "Scientist-like library for Node.js in TypeScript",
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",
@@ -34,24 +34,20 @@
   },
   "homepage": "https://github.com/TrueWill/tzientist#tzientist",
   "overrides": {
-    "test-exclude": {
-      "minimatch": "^10.2.5"
-    },
-    "glob": {
-      "minimatch": "^10.2.5"
-    }
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.8"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/jest": "^30.0.0",
-    "@types/node": "^25.0.9",
-    "@typescript-eslint/eslint-plugin": "^8.61.1",
-    "@typescript-eslint/parser": "^8.61.1",
-    "eslint": "^10.5.0",
-    "eslint-config-prettier": "^10.1.8",
-    "jest": "^30.4.2",
+    "@types/node": "^25.9.13",
+    "@typescript-eslint/eslint-plugin": "^8.76.0",
+    "@typescript-eslint/parser": "^8.76.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "jest": "^30.5.2",
     "prettier": "3.8.4",
-    "ts-jest": "^29.4.11",
+    "ts-jest": "^29.4.15",
     "typescript": "6.0.3"
   }
 }
