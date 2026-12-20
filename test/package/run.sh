@@ -4,7 +4,6 @@ set -eu
 fixture_dir=$(cd "$(dirname "$0")" && pwd)
 repo_dir=$(cd "$fixture_dir/../.." && pwd)
 work_dir=$(mktemp -d)
-trap 'rm -rf "$work_dir"' EXIT INT TERM
 
 cd "$repo_dir"
 npm run build
@@ -18,7 +17,7 @@ cp "$fixture_dir/tsconfig.consumer.json" "$consumer_dir/tsconfig.json"
 
 cd "$consumer_dir"
 npm init -y >/dev/null
-npm install --no-audit --no-fund --no-package-lock "$tarball"
+npm install --ignore-scripts --no-audit --no-fund --no-package-lock "$tarball"
 
 node smoke.cjs
 "$repo_dir/node_modules/.bin/tsc" -p tsconfig.json \
