@@ -717,6 +717,38 @@ describe('experiment', () => {
         });
       }
     );
+
+    describe('when both functions return equal values', () => {
+      it('should not warn', () => {
+        const experiment = scientist.experiment({
+          name: 'defaultEqual',
+          control: (): number => 1,
+          candidate: (): number => 1
+        });
+
+        experiment();
+
+        expect(consoleSpy).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('when both functions throw', () => {
+      it('should not warn', () => {
+        const experiment = scientist.experiment({
+          name: 'defaultBothThrow',
+          control: (): number => {
+            throw new Error('Control error');
+          },
+          candidate: (): number => {
+            throw new Error('Candidate error');
+          }
+        });
+
+        expect(() => experiment()).toThrow('Control error');
+
+        expect(consoleSpy).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe.each(falsyValues)('when control throws $label', ({ value }) => {
@@ -784,11 +816,133 @@ describe('experiment', () => {
       );
     });
   });
+
+  describe('when run', () => {
+    it('should run candidate before control', () => {
+      const events: string[] = [];
+      const experiment = scientist.experiment({
+        name: 'syncOrder',
+        control: (): void => {
+          events.push('control');
+        },
+        candidate: (): void => {
+          events.push('candidate');
+        },
+        options: { publish: publishMock }
+      });
+
+      experiment();
+
+      expect(events).toEqual(['candidate', 'control']);
+    });
+  });
+
+  describe('when there are multiple arguments', () => {
+    it('should pass them unchanged to every function', () => {
+      const obj = { key: 'value' };
+      const control = jest.fn((s: string, i: number, o: object) => s + i + o);
+      const candidate = jest.fn((s: string, i: number, o: object) => s + i + o);
+      const enabled = jest.fn(
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        (_s: string, _i: number, _o: object): boolean => true
+      );
+      const experiment = scientist.experiment({
+        name: 'syncArgs',
+        control,
+        candidate,
+        options: { publish: publishMock, enabled }
+      });
+
+      experiment('a', 1, obj);
+
+      const expectedArgs = ['a', 1, obj];
+      expect(control).toHaveBeenCalledWith(...expectedArgs);
+      expect(candidate).toHaveBeenCalledWith(...expectedArgs);
+      expect(enabled).toHaveBeenCalledWith(...expectedArgs);
+      const results = publishMock.mock.calls[0][0];
+      expect(results.experimentArguments).toEqual(expectedArgs);
+      expect(results.experimentArguments[2]).toBe(obj);
+    });
+  });
+
+  describe('when publish throws', () => {
+    const publishError = new Error('Publish error');
+    const throwingPublish = (): void => {
+      throw publishError;
+    };
+
+    it('should throw the publish error instead of returning', () => {
+      const experiment = scientist.experiment({
+        name: 'publishThrows',
+        control: (): string => 'Ctrl',
+        candidate: (): string => 'Candi',
+        options: { publish: throwingPublish }
+      });
+
+      expect(catchError(experiment)).toEqual({
+        thrown: true,
+        error: publishError
+      });
+    });
+
+    it('should throw the publish error instead of the control error', () => {
+      const experiment = scientist.experiment({
+        name: 'publishThrowsControlThrows',
+        control: (): string => {
+          throw new Error('Kaos!');
+        },
+        candidate: (): string => 'Candi',
+        options: { publish: throwingPublish }
+      });
+
+      expect(catchError(experiment)).toEqual({
+        thrown: true,
+        error: publishError
+      });
+    });
+  });
+
+  describe('when enabled throws', () => {
+    it('should throw without running either function', () => {
+      const control = jest.fn((): string => 'Ctrl');
+      const candidate = jest.fn((): string => 'Candi');
+      const experiment = scientist.experiment({
+        name: 'enabledThrows',
+        control,
+        candidate,
+        options: {
+          publish: publishMock,
+          enabled: (): boolean => {
+            throw new Error('Enabled error');
+          }
+        }
+      });
+
+      expect(() => experiment()).toThrow('Enabled error');
+
+      expect(control).not.toHaveBeenCalled();
+      expect(candidate).not.toHaveBeenCalled();
+      expect(publishMock).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('experimentAsync', () => {
   const sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => setTimeout(resolve, ms));
+
+  function logEvents<T>(
+    events: string[],
+    label: string,
+    result: T
+  ): () => Promise<T> {
+    return async () => {
+      events.push(`${label} start`);
+      await sleep(10);
+      events.push(`${label} end`);
+      return result;
+    };
+  }
 
   describe.each([
     { inParallel: undefined },
@@ -1365,13 +1519,56 @@ describe('experimentAsync', () => {
     });
   });
 
+  describe('when inParallel is false', () => {
+    it('should run candidate to completion before starting control', async () => {
+      const events: string[] = [];
+      const experiment = scientist.experimentAsync({
+        name: 'async sequential order',
+        control: logEvents(events, 'control', 'Control'),
+        candidate: logEvents(events, 'candidate', 'Candidate'),
+        options: { publish: () => {}, inParallel: false }
+      });
+
+      await experiment();
+
+      expect(events).toEqual([
+        'candidate start',
+        'candidate end',
+        'control start',
+        'control end'
+      ]);
+    });
+  });
+
+  describe.each([{ inParallel: undefined }, { inParallel: true }])(
+    'when inParallel is $inParallel',
+    ({ inParallel }) => {
+      it('should start both functions before either ends', async () => {
+        const events: string[] = [];
+        const experiment = scientist.experimentAsync({
+          name: 'async parallel order',
+          control: logEvents(events, 'control', 'Control'),
+          candidate: logEvents(events, 'candidate', 'Candidate'),
+          options: { publish: () => {}, inParallel }
+        });
+
+        await experiment();
+
+        expect(events).toHaveLength(4);
+        expect(events.slice(0, 2)).toEqual(
+          expect.arrayContaining(['candidate start', 'control start'])
+        );
+      });
+    }
+  );
+
   describe.each([
-    { inParallel: undefined, msPerFunction: 1000, expectedElapsedTimeMs: 1000 },
-    { inParallel: true, msPerFunction: 1000, expectedElapsedTimeMs: 1000 },
-    { inParallel: false, msPerFunction: 1000, expectedElapsedTimeMs: 2000 }
+    { inParallel: undefined, msPerFunction: 1000 },
+    { inParallel: true, msPerFunction: 1000 },
+    { inParallel: false, msPerFunction: 1000 }
   ])(
     'when functions are slow and inParallel is $inParallel',
-    ({ inParallel, msPerFunction, expectedElapsedTimeMs }) => {
+    ({ inParallel, msPerFunction }) => {
       const publishMock: jest.Mock<void, [scientist.Results<[], string>]> =
         jest.fn<void, [scientist.Results<[], string>]>();
 
@@ -1388,29 +1585,6 @@ describe('experimentAsync', () => {
         await sleep(msPerFunction);
         return 'Candidate';
       }
-
-      it('should run functions', async () => {
-        const nsPerMs = 1000000;
-        const allowedOverhead = 125;
-
-        const experiment = scientist.experimentAsync({
-          name: 'async parallel1',
-          control: ctrl,
-          candidate: candi,
-          options: {
-            publish: publishMock,
-            inParallel
-          }
-        });
-
-        const start = process.hrtime.bigint();
-        await experiment();
-        const end = process.hrtime.bigint();
-
-        const elapsedMs = Number((end - start) / BigInt(nsPerMs));
-
-        expect(elapsedMs).toBeLessThan(expectedElapsedTimeMs + allowedOverhead);
-      });
 
       it('should publish individual timings', async () => {
         const allowedVarianceMs = 125;
@@ -1535,6 +1709,36 @@ describe('experimentAsync', () => {
         });
       }
     );
+
+    describe('when both functions resolve equal values', () => {
+      it('should not warn', async () => {
+        const experiment = scientist.experimentAsync({
+          name: 'asyncDefaultEqual',
+          control: async (): Promise<number> => 1,
+          candidate: async (): Promise<number> => 1
+        });
+
+        await experiment();
+
+        expect(consoleSpy).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('when both functions reject', () => {
+      it('should not warn', async () => {
+        const experiment = scientist.experimentAsync({
+          name: 'asyncDefaultBothReject',
+          control: (): Promise<number> =>
+            Promise.reject(new Error('Control error')),
+          candidate: (): Promise<number> =>
+            Promise.reject(new Error('Candidate error'))
+        });
+
+        await expect(experiment()).rejects.toThrow('Control error');
+
+        expect(consoleSpy).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('when enabled option returns true', () => {
@@ -1593,6 +1797,149 @@ describe('experimentAsync', () => {
       await experiment('C');
 
       expect(publishMock.mock.calls.length).toBe(1);
+    });
+  });
+
+  describe('when there are multiple arguments', () => {
+    it('should pass them unchanged to every function', async () => {
+      const obj = { key: 'value' };
+      const publishMock = jest.fn<
+        void,
+        [scientist.Results<[string, number, object], string>]
+      >();
+      const control = jest.fn(
+        async (s: string, i: number, o: object) => s + i + o
+      );
+      const candidate = jest.fn(
+        async (s: string, i: number, o: object) => s + i + o
+      );
+      const enabled = jest.fn(
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        (_s: string, _i: number, _o: object): boolean => true
+      );
+      const experiment = scientist.experimentAsync({
+        name: 'async args',
+        control,
+        candidate,
+        options: { publish: publishMock, enabled }
+      });
+
+      await experiment('a', 1, obj);
+
+      const expectedArgs = ['a', 1, obj];
+      expect(control).toHaveBeenCalledWith(...expectedArgs);
+      expect(candidate).toHaveBeenCalledWith(...expectedArgs);
+      expect(enabled).toHaveBeenCalledWith(...expectedArgs);
+      const results = publishMock.mock.calls[0][0];
+      expect(results.experimentArguments).toEqual(expectedArgs);
+      expect(results.experimentArguments[2]).toBe(obj);
+    });
+  });
+
+  describe('when publish throws', () => {
+    const publishError = new Error('Publish error');
+    const throwingPublish = (): void => {
+      throw publishError;
+    };
+
+    it('should reject with the publish error instead of resolving', () => {
+      const experiment = scientist.experimentAsync({
+        name: 'async publish throws',
+        control: async (): Promise<string> => 'Ctrl',
+        candidate: async (): Promise<string> => 'Candi',
+        options: { publish: throwingPublish }
+      });
+
+      return expect(experiment()).rejects.toBe(publishError);
+    });
+
+    it('should reject with the publish error instead of the control error', () => {
+      const experiment = scientist.experimentAsync({
+        name: 'async publish throws control rejects',
+        control: (): Promise<string> => Promise.reject(new Error('Kaos!')),
+        candidate: async (): Promise<string> => 'Candi',
+        options: { publish: throwingPublish }
+      });
+
+      return expect(experiment()).rejects.toBe(publishError);
+    });
+  });
+
+  describe('when enabled throws', () => {
+    it('should reject without running either function', async () => {
+      const publishMock = jest.fn<void, [scientist.Results<[], string>]>();
+      const control = jest.fn(async (): Promise<string> => 'Ctrl');
+      const candidate = jest.fn(async (): Promise<string> => 'Candi');
+      const experiment = scientist.experimentAsync({
+        name: 'async enabled throws',
+        control,
+        candidate,
+        options: {
+          publish: publishMock,
+          enabled: (): boolean => {
+            throw new Error('Enabled error');
+          }
+        }
+      });
+
+      await expect(experiment()).rejects.toThrow('Enabled error');
+
+      expect(control).not.toHaveBeenCalled();
+      expect(candidate).not.toHaveBeenCalled();
+      expect(publishMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when a function throws synchronously instead of rejecting', () => {
+    const syncError = new Error('Sync throw');
+    const throwsSync = (): Promise<string> => {
+      throw syncError;
+    };
+
+    it('should treat a synchronous candidate throw as a failure', async () => {
+      const publishMock = jest.fn<void, [scientist.Results<[], string>]>();
+      const experiment = scientist.experimentAsync({
+        name: 'async candidate sync throw',
+        control: async (): Promise<string> => 'Ctrl',
+        candidate: throwsSync,
+        options: { publish: publishMock }
+      });
+
+      await expect(experiment()).resolves.toBe('Ctrl');
+
+      const results = publishMock.mock.calls[0][0];
+      expect(results.candidateFailed).toBe(true);
+      expect(results.candidateError).toBe(syncError);
+    });
+
+    it('should treat a synchronous control throw as a failure', async () => {
+      const publishMock = jest.fn<void, [scientist.Results<[], string>]>();
+      const experiment = scientist.experimentAsync({
+        name: 'async control sync throw',
+        control: throwsSync,
+        candidate: async (): Promise<string> => 'Candi',
+        options: { publish: publishMock }
+      });
+
+      await expect(experiment()).rejects.toBe(syncError);
+
+      const results = publishMock.mock.calls[0][0];
+      expect(results.controlFailed).toBe(true);
+      expect(results.controlError).toBe(syncError);
+    });
+
+    it('should reject with a synchronous control throw when disabled', async () => {
+      const publishMock = jest.fn<void, [scientist.Results<[], string>]>();
+      const experiment = scientist.experimentAsync({
+        name: 'async disabled control sync throw',
+        control: throwsSync,
+        candidate: async (): Promise<string> => 'Candi',
+        options: { publish: publishMock, enabled: (): boolean => false }
+      });
+
+      await expect(experiment()).rejects.toBe(syncError);
+
+      expect(publishMock).not.toHaveBeenCalled();
     });
   });
 });
