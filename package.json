@@ -12,7 +12,9 @@
     "cover": "jest --coverage",
     "lint": "eslint \"src/**/*.ts\"",
     "prepare": "npm run build",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "test:package": "sh test/package/run.sh",
+    "test:types": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {
     "node": ">=18"

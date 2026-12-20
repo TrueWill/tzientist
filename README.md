@@ -218,7 +218,9 @@ Feature parity with Scientist is _not_ a goal.
 - No classes
 - Prettier 3 with single quotes and no trailing commas
 - No ESLint warnings/errors
-- All tests pass
+- All tests pass, with 100% coverage (`npm run cover`)
+- Type tests compile (`npm run test:types`)
+- The packed package works for CommonJS and TypeScript consumers (`npm run test:package`)
 - No dependencies (other than devDependencies)
 - [Semantic Versioning 2.0.0](https://semver.org/)
 
